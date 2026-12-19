@@ -93,7 +93,7 @@ setup() {
   stub mktemp "${tmpdir}/bktec.XXXXXXX : echo ${tmpfile}"
   stub curl \
     "-s -w '\\n%{http_code}' -H 'Authorization: Bearer faketoken' 'https://api.buildkite.com/v2/analytics/organizations/myorg/suites/mypipeline' : echo '{}' ; echo 200" \
-    "-fL --progress-bar https://github.com/buildkite/test-engine-client/releases/download/v2.6.0/bktec_2.6.0_linux_amd64 -o ${tmpfile} : cp $PWD/tests/fixtures/bktec_2.6.0 ${tmpfile}" \
+    "-fL --retry 3 --progress-bar https://github.com/buildkite/test-engine-client/releases/download/v2.6.0/bktec_2.6.0_linux_amd64 -o ${tmpfile} : cp $PWD/tests/fixtures/bktec_2.6.0 ${tmpfile}" \
     "-sfL https://github.com/buildkite/test-engine-client/releases/download/v2.6.0/bktec_2.6.0_checksums.txt : cat $PWD/tests/fixtures/bktec_2.6.0_checksums.txt"
   export BUILDKITE_PLUGIN_TESTS_INSTALL_CLIENT=true
 
@@ -187,7 +187,7 @@ setup() {
   stub mktemp "${tmpdir}/bktec.XXXXXXX : echo ${tmpfile}"
   stub curl \
     "-s -w '\\n%{http_code}' -H 'Authorization: Bearer faketoken' 'https://api.buildkite.com/v2/analytics/organizations/myorg/suites/mypipeline' : echo '{}' ; echo 200" \
-    "-fL --progress-bar https://github.com/buildkite/test-engine-client/releases/download/v3.1.0-rc.1/bktec_3.1.0-rc.1_linux_amd64 -o ${tmpfile} : cp $PWD/tests/fixtures/bktec_2.6.0 ${tmpfile}" \
+    "-fL --retry 3 --progress-bar https://github.com/buildkite/test-engine-client/releases/download/v3.1.0-rc.1/bktec_3.1.0-rc.1_linux_amd64 -o ${tmpfile} : cp $PWD/tests/fixtures/bktec_2.6.0 ${tmpfile}" \
     "-sfL https://github.com/buildkite/test-engine-client/releases/download/v3.1.0-rc.1/bktec_3.1.0-rc.1_checksums.txt : cat $PWD/tests/fixtures/bktec_3.1.0-rc.1_checksums.txt"
   export BUILDKITE_PLUGIN_TESTS_INSTALL_CLIENT=true
 
@@ -216,7 +216,7 @@ setup() {
   stub curl \
     "-s -w '\\n%{http_code}' -H 'Authorization: Bearer faketoken' 'https://api.buildkite.com/v2/analytics/organizations/myorg/suites/mypipeline' : echo '{}' ; echo 200" \
     "-sf https://api.github.com/repos/buildkite/test-engine-client/releases/latest : echo '{\"tag_name\":\"v3.6.0\"}'" \
-    "-fL --progress-bar https://github.com/buildkite/bktest/releases/download/v3.6.0/bktest_3.6.0_linux_amd64 -o ${tmpfile} : cp $PWD/tests/fixtures/bktec_2.6.0 ${tmpfile}" \
+    "-fL --retry 3 --progress-bar https://github.com/buildkite/bktest/releases/download/v3.6.0/bktest_3.6.0_linux_amd64 -o ${tmpfile} : cp $PWD/tests/fixtures/bktec_2.6.0 ${tmpfile}" \
     "-sfL https://github.com/buildkite/bktest/releases/download/v3.6.0/bktest_3.6.0_checksums.txt : cat $PWD/tests/fixtures/bktest_3.6.0_checksums.txt" \
     "-s -w '\\n%{http_code}' -H 'Authorization: Bearer faketoken' 'https://api.buildkite.com/v2/analytics/organizations/myorg/suites/mypipeline' : echo '{}' ; echo 200"
   export BUILDKITE_PLUGIN_TESTS_INSTALL_CLIENT=true
@@ -398,4 +398,63 @@ setup() {
   assert_output --partial "Warning: bktec 3.2.1 does not support manual test selection"
 
   unstub bktec
+}
+
+@test "fails without installing bktest when the download fails its checksum" {
+  export BUILDKITE_ENV_FILE=$(mktemp)
+  export BUILDKITE_ORGANIZATION_SLUG="myorg"
+  export BUILDKITE_PIPELINE_SLUG="mypipeline"
+  export BUILDKITE_PLUGIN_TESTS_CLIENT_VERSION="3.6.0"
+  export BUILDKITE_PLUGIN_TESTS_CLIENT_OS="linux"
+  export BUILDKITE_PLUGIN_TESTS_CLIENT_ARCH="amd64"
+  export TMPDIR="${BATS_TEST_TMPDIR}"
+
+  audience="https://buildkite.com/organizations/myorg/analytics/suites/mypipeline"
+  tmpdir="${TMPDIR}/buildkite-plugin-test-engine/3.6.0/linux_amd64"
+  tmpfile="${tmpdir}/bktest.1234567"
+
+  stub buildkite-agent "oidc request-token --audience ${audience} --lifetime 7200 : echo faketoken"
+  stub mktemp "${tmpdir}/bktest.XXXXXXX : touch ${tmpfile}; echo ${tmpfile}"
+  stub curl \
+    "-s -w '\\n%{http_code}' -H 'Authorization: Bearer faketoken' 'https://api.buildkite.com/v2/analytics/organizations/myorg/suites/mypipeline' : echo '{}' ; echo 200" \
+    "-fL --retry 3 --progress-bar https://github.com/buildkite/bktest/releases/download/v3.6.0/bktest_3.6.0_linux_amd64 -o ${tmpfile} : true" \
+    "-sfL https://github.com/buildkite/bktest/releases/download/v3.6.0/bktest_3.6.0_checksums.txt : cat $PWD/tests/fixtures/bktest_3.6.0_checksums.txt"
+  export BUILDKITE_PLUGIN_TESTS_INSTALL_CLIENT=true
+
+  run $PWD/hooks/pre-command
+  assert_failure
+  assert_output --partial "Checksum mismatch for bktest_3.6.0_linux_amd64"
+  assert [ ! -e "${tmpdir}/bktest" ]
+
+  unstub buildkite-agent
+  unstub mktemp
+  unstub curl
+}
+
+@test "fails without installing bktest when the download fails and checksums are unavailable" {
+  export BUILDKITE_ENV_FILE=$(mktemp)
+  export BUILDKITE_ORGANIZATION_SLUG="myorg"
+  export BUILDKITE_PIPELINE_SLUG="mypipeline"
+  export BUILDKITE_PLUGIN_TESTS_CLIENT_VERSION="3.6.0"
+  export BUILDKITE_PLUGIN_TESTS_CLIENT_OS="linux"
+  export BUILDKITE_PLUGIN_TESTS_CLIENT_ARCH="amd64"
+  export TMPDIR="${BATS_TEST_TMPDIR}"
+
+  audience="https://buildkite.com/organizations/myorg/analytics/suites/mypipeline"
+  tmpdir="${TMPDIR}/buildkite-plugin-test-engine/3.6.0/linux_amd64"
+  tmpfile="${tmpdir}/bktest.1234567"
+
+  stub buildkite-agent "oidc request-token --audience ${audience} --lifetime 7200 : echo faketoken"
+  stub mktemp "${tmpdir}/bktest.XXXXXXX : touch ${tmpfile}; echo ${tmpfile}"
+  stub curl \
+    "-s -w '\\n%{http_code}' -H 'Authorization: Bearer faketoken' 'https://api.buildkite.com/v2/analytics/organizations/myorg/suites/mypipeline' : echo '{}' ; echo 200" \
+    "-fL --retry 3 --progress-bar https://github.com/buildkite/bktest/releases/download/v3.6.0/bktest_3.6.0_linux_amd64 -o ${tmpfile} : exit 22" \
+    "-sfL https://github.com/buildkite/bktest/releases/download/v3.6.0/bktest_3.6.0_checksums.txt : exit 22"
+  export BUILDKITE_PLUGIN_TESTS_INSTALL_CLIENT=true
+
+  run $PWD/hooks/pre-command
+  assert_failure
+  assert [ ! -e "${tmpdir}/bktest" ]
+
+  unstub buildkite-agent
 }

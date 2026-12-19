@@ -117,10 +117,11 @@ download_client() {
   local download_dir="${dir}/${version}/${os}_${arch}"
   local bin="${download_dir}/${name}"
   # Reuse binaries cached before the download source changed.
-  if [[ -x "${download_dir}/bktec" && ! -L "${download_dir}/bktec" ]]; then
+  if [[ -x "${download_dir}/bktec" && -s "${download_dir}/bktec" && ! -L "${download_dir}/bktec" ]]; then
     bin="${download_dir}/bktec"
   fi
-  if [[ -x "$bin" ]]; then
+  # An earlier failed download may have left an empty binary.
+  if [[ -x "$bin" && -s "$bin" ]]; then
     echo "Using cached ${bin##*/} ${version} (${os}/${arch})" >&2
     echo "$bin"
     return
@@ -131,8 +132,16 @@ download_client() {
   local asset="${name}_${version}_${os}_${arch}"
   local tmp
   tmp=$(mktemp "${download_dir}/${name}.XXXXXXX")
-  curl -fL --progress-bar "${release_url}/${asset}" -o "$tmp"
-  verify_checksum "$tmp" "${release_url}/${name}_${version}_checksums.txt" "$asset"
+  # Callers run this in a command substitution, where set -e does not apply.
+  curl -fL --retry 3 --progress-bar "${release_url}/${asset}" -o "$tmp" || {
+    echo "Error: could not download ${asset} from ${release_url}" >&2
+    rm -f "$tmp"
+    return 1
+  }
+  verify_checksum "$tmp" "${release_url}/${name}_${version}_checksums.txt" "$asset" || {
+    rm -f "$tmp"
+    return 1
+  }
   chmod +x "$tmp"
   mv "$tmp" "$bin"
   echo "$bin"
